@@ -713,6 +713,47 @@ jackctl_wait_signals(jackctl_sigmask_t * sigmask)
         sigprocmask(SIG_UNBLOCK, &sigmask->signals, 0);
     }
 }
+
+#ifndef __ANDROID__
+SERVER_EXPORT int
+jackctl_wait_signals_and_return(jackctl_sigmask_t * sigmask)
+{
+    int sig;
+    bool waiting = true;
+
+    while (waiting) {
+    #if defined(sun) && !defined(__sun__) // SUN compiler only, to check
+        sigwait(&sigmask->signals);
+    #else
+        sigwait(&sigmask->signals, &sig);
+    #endif
+        fprintf(stderr, "Jack main caught signal %d\n", sig);
+
+        switch (sig) {
+            case SIGUSR1:
+                // the caller decides (jackd: switch the master driver); signals stay blocked
+                return sig;
+            case SIGUSR2:
+                // driver exit
+                waiting = false;
+                break;
+            case SIGTTOU:
+                break;
+            default:
+                waiting = false;
+                break;
+        }
+    }
+
+    if (sig != SIGSEGV) {
+        // unblock signals so we can see them during shutdown.
+        // this will help prod developers not to lose sight of
+        // bugs that cause segfaults etc. during shutdown.
+        sigprocmask(SIG_UNBLOCK, &sigmask->signals, 0);
+    }
+    return sig;
+}
+#endif
 #endif
 
 static

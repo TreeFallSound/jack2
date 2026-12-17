@@ -34,11 +34,39 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #include "JackError.h"
 #include "JackMessageBuffer.h"
 #include "JackInternalSessionLoader.h"
+#include <list>
+#include <string>
+#include <utility>
 
 const char * jack_get_self_connect_mode_description(char mode);
 
 namespace Jack
 {
+
+// Every audio connection to a port of client refnum, as [type : (src, dst)].
+static driver_connections_list_t AudioConnections(JackGraphManager* manager, int refnum)
+{
+    driver_connections_list_t result;
+    const char** ports = manager->GetPorts(NULL, JACK_DEFAULT_AUDIO_TYPE, 0);
+    for (int i = 0; ports && ports[i]; i++) {
+        jack_port_id_t id = manager->GetPort(ports[i]);
+        JackPort* port = manager->GetPort(id);
+        if (port->GetRefNum() != refnum) {
+            continue;
+        }
+        const char** connections = manager->GetConnections(id);
+        for (int j = 0; connections && connections[j]; j++) {
+            if (port->GetFlags() & JackPortIsOutput) {
+                result.push_back(std::make_pair(port->GetType(), std::make_pair(std::string(ports[i]), std::string(connections[j]))));
+            } else {
+                result.push_back(std::make_pair(port->GetType(), std::make_pair(std::string(connections[j]), std::string(ports[i]))));
+            }
+        }
+        free(connections);
+    }
+    free(ports);
+    return result;
+}
 
 //----------------
 // Server control 
@@ -383,6 +411,10 @@ int JackServer::SwitchMaster(jack_driver_desc_t* driver_desc, JSList* driver_par
 {
     std::list<JackDriverInterface*> slave_list;
     std::list<JackDriverInterface*>::const_iterator it;
+    // The new master registers ports with the same names; reconnect them below.
+    driver_connections_list_t connections =
+        AudioConnections(fGraphManager, fAudioDriver->GetClientControl()->fRefNum);
+    driver_connections_list_t::const_iterator conn;
     
     // Remove current master
     fAudioDriver->Stop();
@@ -420,6 +452,11 @@ int JackServer::SwitchMaster(jack_driver_desc_t* driver_desc, JSList* driver_par
     // Notify clients of new values
     fEngine->NotifyBufferSize(fEngineControl->fBufferSize);
     fEngine->NotifySampleRate(fEngineControl->fSampleRate);
+
+    // A port the new master lacks (fewer channels) fails here and stays disconnected.
+    for (conn = connections.begin(); conn != connections.end(); conn++) {
+        fEngine->PortConnect(-1, conn->second.first.c_str(), conn->second.second.c_str());
+    }
     
     // And finally start
     fAudioDriver->SetMaster(true);

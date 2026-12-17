@@ -119,6 +119,23 @@ void
 jackctl_wait_signals(
     jackctl_sigmask_t * signals);
 
+#ifndef __ANDROID__
+/**
+ * Wait on a signal set like jackctl_wait_signals(), and return the signal.
+ * SIGUSR1 is returned with the signals still blocked, so the caller can act
+ * on it and wait again; any other returned signal ends the wait, as in
+ * jackctl_wait_signals(). (On Android this function is declared in
+ * JackControlAPIAndroid.h.)
+ *
+ * @param signals signals set to wait on
+ *
+ * @return the signal caught
+ */
+int
+jackctl_wait_signals_and_return(
+    jackctl_sigmask_t * signals);
+#endif
+
 /**
  * \bold THIS FUNCTION IS DEPRECATED AND SHOULD NOT BE USED IN
  *  NEW JACK PROJECTS

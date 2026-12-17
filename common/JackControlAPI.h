@@ -89,6 +89,12 @@ SERVER_EXPORT void
 jackctl_wait_signals(
     jackctl_sigmask_t * signals);
 
+#ifndef __ANDROID__
+SERVER_EXPORT int
+jackctl_wait_signals_and_return(
+    jackctl_sigmask_t * signals);
+#endif
+
 SERVER_EXPORT jackctl_server_t *
 jackctl_server_create(
     bool (* on_device_acquire)(const char * device_name),

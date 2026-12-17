@@ -28,6 +28,11 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #include <cstring>
 #include <cstdio>
 #include <list>
+#include <cstdlib>
+#include <ctime>
+#ifndef WIN32
+#include <unistd.h>
+#endif
 
 #include "types.h"
 #include "jack.h"
@@ -159,6 +164,63 @@ static void jackctl_server_switch_master_dummy(jackctl_server_t * server_ctl, ch
         driver_ctr = jackctl_server_get_driver(server_ctl, "dummy");
     }
     jackctl_server_switch_master(server_ctl, driver_ctr);
+}
+#endif
+
+#if !defined(__ANDROID__) && !defined(WIN32)
+/*
+ * On SIGUSR1, switch the master driver to the arguments in the file named by
+ * JACK_SWITCH_FILE: one line, such as "-d hw:CARD=UR22C -i 4 -o 2". Options the line
+ * leaves out keep their values. Returns false when the switch failed: the old driver is
+ * closed by then, so jackd must exit.
+ */
+static bool switch_master_from_file(jackctl_server_t* server_ctl, jackctl_driver_t* driver_ctl, char* driver_name)
+{
+    const char* path = getenv("JACK_SWITCH_FILE");
+    if (!path) {
+        fprintf(stderr, "SIGUSR1 ignored: JACK_SWITCH_FILE is not set\n");
+        return true;
+    }
+
+#if HAVE_SYSTEMD
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    sd_notifyf(0, "RELOADING=1\nMONOTONIC_USEC=%llu",
+               (unsigned long long)now.tv_sec * 1000000ULL + now.tv_nsec / 1000);
+#endif
+
+    char line[1024] = "";
+    FILE* file = fopen(path, "r");
+    bool read = file && fgets(line, sizeof(line), file);
+    if (file) {
+        fclose(file);
+    }
+    if (!read) {
+        fprintf(stderr, "Cannot read %s\n", path);
+        return false;
+    }
+
+    char* argv[64] = { driver_name };
+    int argc = 1;
+    for (char* arg = strtok(line, " \t\n"); arg && argc < 64; arg = strtok(NULL, " \t\n")) {
+        argv[argc++] = arg;
+    }
+
+    fprintf(stderr, "Switching the master driver to:");
+    for (int i = 1; i < argc; i++) {
+        fprintf(stderr, " %s", argv[i]);
+    }
+    fprintf(stderr, "\n");
+
+    if (jackctl_driver_params_parse(driver_ctl, argc, argv) != 0
+        || !jackctl_server_switch_master(server_ctl, driver_ctl)) {
+        return false;
+    }
+
+#if HAVE_SYSTEMD
+    sd_notify(0, "READY=1");
+#endif
+    return true;
 }
 #endif
 
@@ -645,8 +707,15 @@ int main(int argc, char** argv)
             break;
         }
     }
-#else
+#elif defined(WIN32)
     jackctl_wait_signals(sigmask);
+#else
+    while (jackctl_wait_signals_and_return(sigmask) == SIGUSR1) {
+        if (!switch_master_from_file(server_ctl, master_driver_ctl, master_driver_name)) {
+            fprintf(stderr, "Cannot switch the master driver, exiting\n");
+            _exit(1);
+        }
+    }
 #endif
 
 #if HAVE_SYSTEMD
