@@ -169,6 +169,14 @@ bool JackGraphManager::IsDirectConnection(int ref1, int ref2)
 }
 
 // RT
+// A port released and registered again between two cycles can come back with
+// another direction or type while this connection state still names it.
+static bool IsSourceOf(JackPort* src, JackPort* dst)
+{
+    return (src->GetFlags() & JackPortIsOutput) && strcmp(src->GetType(), dst->GetType()) == 0;
+}
+
+// RT
 void* JackGraphManager::GetBuffer(jack_port_id_t port_index, jack_nframes_t buffer_size)
 {
     AssertPort(port_index);
@@ -199,6 +207,11 @@ void* JackGraphManager::GetBuffer(jack_port_id_t port_index, jack_nframes_t buff
     } else if (len == 1) {
         jack_port_id_t src_index = manager->GetPort(port_index, 0);
 
+        if (!IsSourceOf(GetPort(src_index), port)) {
+            port->ClearBuffer(buffer_size);
+            return port->GetBuffer();
+        }
+
         // Ports in same client : copy the buffer
         if (GetPort(src_index)->GetRefNum() == port->GetRefNum()) {
             void* buffers[1];
@@ -217,13 +230,20 @@ void* JackGraphManager::GetBuffer(jack_port_id_t port_index, jack_nframes_t buff
         void* buffers[CONNECTION_NUM_FOR_PORT];
         jack_port_id_t src_index;
         int i;
+        int n = 0;
 
         for (i = 0; (i < CONNECTION_NUM_FOR_PORT) && ((src_index = connections[i]) != EMPTY); i++) {
             AssertPort(src_index);
-            buffers[i] = GetBuffer(src_index, buffer_size);
+            if (IsSourceOf(GetPort(src_index), port)) {
+                buffers[n++] = GetBuffer(src_index, buffer_size);
+            }
         }
 
-        port->MixBuffers(buffers, i, buffer_size);
+        if (n == 0) {
+            port->ClearBuffer(buffer_size);
+        } else {
+            port->MixBuffers(buffers, n, buffer_size);
+        }
         return port->GetBuffer();
     }
 }

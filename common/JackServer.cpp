@@ -68,6 +68,7 @@ JackServer::JackServer(bool sync, bool temporary, int timeout, bool rt, int prio
     fDriverInfo = new JackDriverInfo();
     fAudioDriver = NULL;
     fFreewheel = false;
+    fMasterClosed = false;
     JackServerGlobals::fInstance = this;   // Unique instance
     JackServerGlobals::fUserCount = 1;     // One user
     JackGlobals::fVerbose = verbose;
@@ -142,8 +143,10 @@ int JackServer::Close()
 {
     jack_log("JackServer::Close");
     fRequestChannel.Close();
-    fAudioDriver->Detach();
-    fAudioDriver->Close();
+    if (!fMasterClosed) {
+        fAudioDriver->Detach();
+        fAudioDriver->Close();
+    }
     fFreewheelDriver->Close();
     fEngine->Close();
     // TODO: move that in reworked JackServerGlobals::Destroy()
@@ -171,7 +174,7 @@ int JackServer::Stop()
             res = fThreadedFreewheelDriver->Stop();
         }
     } else {
-        if (fAudioDriver) {
+        if (fAudioDriver && !fMasterClosed) {
             res = fAudioDriver->Stop();
         }
     }
@@ -248,6 +251,11 @@ int JackServer::SetBufferSize(jack_nframes_t buffer_size)
     if (current_buffer_size == buffer_size) {
         jack_log("SetBufferSize: requirement for new buffer size equals current value");
         return 0;
+    }
+
+    if (fMasterClosed) {
+        jack_error("SetBufferSize: no master driver");
+        return -1;
     }
 
     if (fAudioDriver->IsFixedBufferSize()) {
@@ -384,10 +392,14 @@ int JackServer::SwitchMaster(jack_driver_desc_t* driver_desc, JSList* driver_par
     std::list<JackDriverInterface*> slave_list;
     std::list<JackDriverInterface*>::const_iterator it;
     
-    // Remove current master
-    fAudioDriver->Stop();
-    fAudioDriver->Detach();
-    fAudioDriver->Close();
+    // Remove current master, unless a failed switch already did. Until a switch
+    // succeeds, fAudioDriver stays the closed master, so that its slaves can be moved.
+    if (!fMasterClosed) {
+        fAudioDriver->Stop();
+        fAudioDriver->Detach();
+        fAudioDriver->Close();
+        fMasterClosed = true;
+    }
 
     // Open new master
     JackDriverInfo* info = new JackDriverInfo();
@@ -414,8 +426,11 @@ int JackServer::SwitchMaster(jack_driver_desc_t* driver_desc, JSList* driver_par
     fDriverInfo = info;
     
     if (fAudioDriver->Attach() < 0) {
-        goto error;
+        // info is fDriverInfo now: close the master, do not free it.
+        fAudioDriver->Close();
+        return -1;
     }
+    fMasterClosed = false;
     
     // Notify clients of new values
     fEngine->NotifyBufferSize(fEngineControl->fBufferSize);
