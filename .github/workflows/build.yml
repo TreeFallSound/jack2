@@ -30,7 +30,7 @@ jobs:
         key: macos-v${{ env.CACHE_VERSION }}
     - name: Set up dependencies
       run: |
-        brew install cmake jq meson
+        pipx install meson
     - name: Bootstrap macOS intel
       shell: bash
       run: |
@@ -73,7 +73,7 @@ jobs:
         key: macos-universal-v${{ env.CACHE_VERSION }}
     - name: Set up dependencies
       run: |
-        brew install cmake jq meson
+        pipx install meson
     - name: Bootstrap macOS universal
       shell: bash
       run: |
