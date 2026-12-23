@@ -15,91 +15,20 @@ env:
   PAWPAW_SKIP_LTO: 1
 
 jobs:
-  # macOS native intel build
+  # the Mac package the engine runs on; Apple Silicon only
   macos:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
     - uses: actions/checkout@v4
-      with:
-        submodules: recursive
-    - name: Set up cache
-      uses: actions/cache@v4
-      with:
-        path: |
-          ~/PawPawBuilds
-        key: macos-v${{ env.CACHE_VERSION }}
     - name: Set up dependencies
-      run: |
-        pipx install meson
-    - name: Bootstrap macOS intel
-      shell: bash
-      run: |
-        if [ ! -d PawPaw ]; then
-          git clone https://github.com/DISTRHO/PawPaw.git
-          git -C PawPaw checkout ${PAWPAW_VERSION}
-        fi
-        ./PawPaw/bootstrap-jack2.sh macos && ./PawPaw/.cleanup.sh macos
-    - name: Build jack2
-      shell: bash
-      run: |
-        pushd PawPaw && source local.env macos && popd
-        python ./waf configure --platform=darwin --prefix=/usr/local
-        python ./waf build -j $(sysctl -n hw.logicalcpu)
-        python ./waf install --destdir=$(pwd)/destdir
-    - name: Set sha8
-      id: slug
-      run: echo "::set-output name=sha8::$(echo ${{ github.sha }} | cut -c1-8)"
-    - name: Generate macOS package
-      shell: bash
-      run: |
-        ./macosx/generate-pkg.sh $(pwd)/destdir/usr/local ${{ github.event.pull_request.number || steps.slug.outputs.sha8 }}
+      run: brew install aften
+    - name: Build package
+      run: ./build-macos-pkg.sh
     - uses: actions/upload-artifact@v4
       with:
-        name: jack2-macOS-intel-${{ github.event.pull_request.number || steps.slug.outputs.sha8 }}
-        path: macosx/jack2-osx-*.pkg
-
-  # macOS native universal build
-  macos_universal:
-    runs-on: macos-15-intel
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        submodules: recursive
-    - name: Set up cache
-      uses: actions/cache@v4
-      with:
-        path: |
-          ~/PawPawBuilds
-        key: macos-universal-v${{ env.CACHE_VERSION }}
-    - name: Set up dependencies
-      run: |
-        pipx install meson
-    - name: Bootstrap macOS universal
-      shell: bash
-      run: |
-        if [ ! -d PawPaw ]; then
-          git clone https://github.com/DISTRHO/PawPaw.git
-          git -C PawPaw checkout ${PAWPAW_VERSION}
-        fi
-        ./PawPaw/bootstrap-jack2.sh macos-universal && ./PawPaw/.cleanup.sh macos-universal
-    - name: Build jack2
-      shell: bash
-      run: |
-        pushd PawPaw && source local.env macos-universal && popd
-        python ./waf configure --platform=darwin --prefix=/usr/local
-        python ./waf build -j $(sysctl -n hw.logicalcpu)
-        python ./waf install --destdir=$(pwd)/destdir
-    - name: Set sha8
-      id: slug
-      run: echo "::set-output name=sha8::$(echo ${{ github.sha }} | cut -c1-8)"
-    - name: Generate macOS package
-      shell: bash
-      run: |
-        ./macosx/generate-pkg.sh $(pwd)/destdir/usr/local ${{ github.event.pull_request.number || steps.slug.outputs.sha8 }}
-    - uses: actions/upload-artifact@v4
-      with:
-        name: jack2-macOS-universal-${{ github.event.pull_request.number || steps.slug.outputs.sha8 }}
-        path: macosx/jack2-osx-*.pkg
+        name: jack2-macOS-arm64
+        path: build/jack2-*.pkg
+        if-no-files-found: error
 
   # linux with win32 cross-compilation
   win32:
