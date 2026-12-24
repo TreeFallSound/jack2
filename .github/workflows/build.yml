@@ -8,112 +8,37 @@ on:
     branches:
       - '*'
 env:
-  CACHE_VERSION: 6
+  CACHE_VERSION: 7
   DEBIAN_FRONTEND: noninteractive
   HOMEBREW_NO_AUTO_UPDATE: 1
   PAWPAW_VERSION: 86d947d472e1478af882175ee329a6f769b4d15c
   PAWPAW_SKIP_LTO: 1
 
 jobs:
-  # macOS native intel build
+  # the Mac package the engine runs on; Apple Silicon only
   macos:
-    runs-on: macos-10.15
+    runs-on: macos-15
     steps:
-    - uses: actions/checkout@v3
-      with:
-        submodules: recursive
-    - name: Set up cache
-      uses: actions/cache@v3
-      with:
-        path: |
-          ~/PawPawBuilds
-        key: macos-v${{ env.CACHE_VERSION }}
+    - uses: actions/checkout@v4
     - name: Set up dependencies
-      run: |
-        brew install cmake jq meson
-    - name: Bootstrap macOS intel
-      shell: bash
-      run: |
-        if [ ! -d PawPaw ]; then
-          git clone https://github.com/DISTRHO/PawPaw.git
-          git -C PawPaw checkout ${PAWPAW_VERSION}
-        fi
-        ./PawPaw/bootstrap-jack2.sh macos && ./PawPaw/.cleanup.sh macos
-    - name: Build jack2
-      shell: bash
-      run: |
-        pushd PawPaw && source local.env macos && popd
-        python ./waf configure --platform=darwin --prefix=/usr/local
-        python ./waf build -j $(sysctl -n hw.logicalcpu)
-        python ./waf install --destdir=$(pwd)/destdir
-    - name: Set sha8
-      id: slug
-      run: echo "::set-output name=sha8::$(echo ${{ github.sha }} | cut -c1-8)"
-    - name: Generate macOS package
-      shell: bash
-      run: |
-        ./macosx/generate-pkg.sh $(pwd)/destdir/usr/local ${{ github.event.pull_request.number || steps.slug.outputs.sha8 }}
-    - uses: actions/upload-artifact@v3
+      run: brew install aften
+    - name: Build package
+      run: ./build-macos-pkg.sh
+    - uses: actions/upload-artifact@v4
       with:
-        name: jack2-macOS-intel-${{ github.event.pull_request.number || steps.slug.outputs.sha8 }}
-        path: macosx/jack2-osx-*.pkg
-
-  # macOS native universal build
-  macos_universal:
-    runs-on: macos-10.15
-    steps:
-    - uses: actions/checkout@v3
-      with:
-        submodules: recursive
-    - name: Set up cache
-      uses: actions/cache@v3
-      with:
-        path: |
-          ~/PawPawBuilds
-        key: macos-universal-v${{ env.CACHE_VERSION }}
-    - name: Set up dependencies
-      run: |
-        brew install cmake jq meson
-    - name: Fix up Xcode
-      run: |
-        sudo rm -Rf /Library/Developer/CommandLineTools/SDKs/*
-        sudo xcode-select -s /Applications/Xcode_12.3.app
-    - name: Bootstrap macOS universal
-      shell: bash
-      run: |
-        if [ ! -d PawPaw ]; then
-          git clone https://github.com/DISTRHO/PawPaw.git
-          git -C PawPaw checkout ${PAWPAW_VERSION}
-        fi
-        ./PawPaw/bootstrap-jack2.sh macos-universal && ./PawPaw/.cleanup.sh macos-universal
-    - name: Build jack2
-      shell: bash
-      run: |
-        pushd PawPaw && source local.env macos-universal && popd
-        python ./waf configure --platform=darwin --prefix=/usr/local
-        python ./waf build -j $(sysctl -n hw.logicalcpu)
-        python ./waf install --destdir=$(pwd)/destdir
-    - name: Set sha8
-      id: slug
-      run: echo "::set-output name=sha8::$(echo ${{ github.sha }} | cut -c1-8)"
-    - name: Generate macOS package
-      shell: bash
-      run: |
-        ./macosx/generate-pkg.sh $(pwd)/destdir/usr/local ${{ github.event.pull_request.number || steps.slug.outputs.sha8 }}
-    - uses: actions/upload-artifact@v3
-      with:
-        name: jack2-macOS-universal-${{ github.event.pull_request.number || steps.slug.outputs.sha8 }}
-        path: macosx/jack2-osx-*.pkg
+        name: jack2-macOS-arm64
+        path: build/jack2-*.pkg
+        if-no-files-found: error
 
   # linux with win32 cross-compilation
   win32:
-    runs-on: ubuntu-20.04
+    runs-on: ubuntu-22.04
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
       with:
         submodules: recursive
     - name: Set up cache
-      uses: actions/cache@v3
+      uses: actions/cache@v4
       with:
         path: |
           ~/PawPawBuilds
@@ -127,7 +52,6 @@ jobs:
       run: |
         sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
         sudo apt-get update -qq
-        sudo apt-get install -yqq --allow-downgrades libgd3/focal libpcre2-8-0/focal libpcre2-16-0/focal libpcre2-32-0/focal libpcre2-posix2/focal
         sudo apt-get purge -yqq libmono* moby* mono* php* libgdiplus libpcre2-posix3 libzip4
     - name: Set up dependencies
       run: |
@@ -173,7 +97,7 @@ jobs:
         export WINEPREFIX=$(pwd)/innosetup
         xvfb-run wineboot -u
         # Download and install innosetup
-        curl -L https://jrsoftware.org/download.php/is.exe?site=2 -o is.exe
+        curl -fL https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe -o is.exe
         xvfb-run wine is.exe /allusers /dir=C:\\InnoSeup /nocancel /norestart /verysilent
         # create installer
         ln -sf $(pwd)/destdir windows/inno/win32
@@ -181,20 +105,20 @@ jobs:
         echo "#define VERSION \"${{ github.event.pull_request.number || steps.slug.outputs.sha8 }}\"" > version.iss
         xvfb-run wine ${WINEPREFIX}/drive_c/InnoSeup/ISCC.exe win32-mini.iss
         popd
-    - uses: actions/upload-artifact@v3
+    - uses: actions/upload-artifact@v4
       with:
         name: jack2-win32-${{ github.event.pull_request.number || steps.slug.outputs.sha8 }}
         path: windows/inno/jack2-*.exe
 
   # linux with win64 cross-compilation
   win64:
-    runs-on: ubuntu-20.04
+    runs-on: ubuntu-22.04
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
       with:
         submodules: recursive
     - name: Set up cache
-      uses: actions/cache@v3
+      uses: actions/cache@v4
       with:
         path: |
           ~/PawPawBuilds
@@ -208,7 +132,6 @@ jobs:
       run: |
         sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
         sudo apt-get update -qq
-        sudo apt-get install -yqq --allow-downgrades libgd3/focal libpcre2-8-0/focal libpcre2-16-0/focal libpcre2-32-0/focal libpcre2-posix2/focal
         sudo apt-get purge -yqq libmono* moby* mono* php* libgdiplus libpcre2-posix3 libzip4
     - name: Set up dependencies
       run: |
@@ -261,7 +184,7 @@ jobs:
         export WINEPREFIX=$(pwd)/innosetup
         xvfb-run wineboot -u
         # Download and install innosetup
-        curl -L https://jrsoftware.org/download.php/is.exe?site=2 -o is.exe
+        curl -fL https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe -o is.exe
         xvfb-run wine64 is.exe /allusers /dir=C:\\InnoSeup /nocancel /norestart /verysilent
         # create installer
         ln -sf $(pwd)/destdir windows/inno/win64
@@ -269,7 +192,7 @@ jobs:
         echo "#define VERSION \"${{ github.event.pull_request.number || steps.slug.outputs.sha8 }}\"" > version.iss
         xvfb-run wine64 ${WINEPREFIX}/drive_c/InnoSeup/ISCC.exe win64-mini.iss
         popd
-    - uses: actions/upload-artifact@v3
+    - uses: actions/upload-artifact@v4
       with:
         name: jack2-win64-${{ github.event.pull_request.number || steps.slug.outputs.sha8 }}
         path: windows/inno/jack2-*.exe
