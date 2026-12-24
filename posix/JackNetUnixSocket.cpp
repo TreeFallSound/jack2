@@ -24,6 +24,7 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #include <fcntl.h>
 #include <sys/time.h>
 #include <net/if.h>
+#include <sys/ioctl.h>
 
 using namespace std;
 
@@ -46,6 +47,7 @@ namespace Jack
         fSockfd = 0;
         fPort = 0;
         fTimeOut = 0;
+        fMulticastIF[0] = '\0';
         fSendAddr.sin_family = AF_INET;
         fSendAddr.sin_addr.s_addr = htonl(INADDR_ANY);
         memset(&fSendAddr.sin_zero, 0, 8);
@@ -59,6 +61,7 @@ namespace Jack
         fSockfd = 0;
         fPort = port;
         fTimeOut = 0;
+        fMulticastIF[0] = '\0';
         fSendAddr.sin_family = AF_INET;
         fSendAddr.sin_port = htons(port);
         inet_aton(ip, &fSendAddr.sin_addr);
@@ -76,6 +79,7 @@ namespace Jack
         fPort = socket.fPort;
         fSendAddr = socket.fSendAddr;
         fRecvAddr = socket.fRecvAddr;
+        strcpy(fMulticastIF, socket.fMulticastIF);
     }
 
     JackNetUnixSocket::~JackNetUnixSocket()
@@ -90,6 +94,7 @@ namespace Jack
             fPort = socket.fPort;
             fSendAddr = socket.fSendAddr;
             fRecvAddr = socket.fRecvAddr;
+            strcpy(fMulticastIF, socket.fMulticastIF);
         }
         return *this;
     }
@@ -133,6 +138,14 @@ namespace Jack
         
         tos = 46 * 4;       // see <netinet/in.h> 
         res = setsockopt(fSockfd, IPPROTO_IP, IP_TOS, &tos, sizeof(tos));
+
+        // Never fall back to another interface: the caller has to retry
+        if (ApplyMulticastIF() == SOCKET_ERROR) {
+            int error = NET_ERROR_CODE;
+            Close();
+            NET_ERROR_CODE = error;
+            return SOCKET_ERROR;
+        }
 
         return fSockfd;
     }
@@ -306,38 +319,51 @@ namespace Jack
 #endif
     }
 
-    int JackNetUnixSocket::SetMulticastIF(const char* ifname)
+    void JackNetUnixSocket::SetMulticastIF(const char* ifname)
     {
-        if (ifname == NULL || ifname[0] == '\0') {
-            // No env var set; let the kernel pick the outgoing interface for
-            // multicast sendto via its multicast route table.
+        strncpy(fMulticastIF, ifname ? ifname : "", sizeof(fMulticastIF) - 1);
+        fMulticastIF[sizeof(fMulticastIF) - 1] = '\0';
+    }
+
+    bool JackNetUnixSocket::HasMulticastIF()
+    {
+        return fMulticastIF[0] != '\0';
+    }
+
+    int JackNetUnixSocket::ApplyMulticastIF()
+    {
+        if (!HasMulticastIF()) {
             return 0;
         }
 
-        int idx = if_nametoindex(ifname);
+        // Resolved for each socket: a replugged USB interface gets a new index
+        int idx = if_nametoindex(fMulticastIF);
         if (idx == 0) {
             NET_ERROR_CODE = ENODEV;
-            jack_error("SetMulticastIF: if_nametoindex(%s) failed: %s",
-                       ifname, strerror(NET_ERROR_CODE));
             return SOCKET_ERROR;
         }
 
 #if defined(__linux__)
-        // Linux: IP_MULTICAST_IF with a 4-byte in_addr expects an interface
-        // IPv4 address (the kernel still has to look it up); pass a 12-byte
-        // ip_mreqn instead and the kernel uses imr_ifindex directly. This
-        // matches the JoinMCastGroup path.
+        // Given only the index, Linux skips a link-local address and announces
+        // the address of another interface
+        struct ifreq ifr;
+        memset(&ifr, 0, sizeof(ifr));
+        strcpy(ifr.ifr_name, fMulticastIF);
+        if (ioctl(fSockfd, SIOCGIFADDR, &ifr) == SOCKET_ERROR) {
+            return SOCKET_ERROR;
+        }
         struct ip_mreqn mreqn;
         memset(&mreqn, 0, sizeof(mreqn));
         mreqn.imr_ifindex = idx;
-        return SetOption(IPPROTO_IP, IP_MULTICAST_IF, &mreqn, sizeof(mreqn));
+        mreqn.imr_address = reinterpret_cast<struct sockaddr_in*>(&ifr.ifr_addr)->sin_addr;
+        if (SetOption(IPPROTO_IP, IP_MULTICAST_IF, &mreqn, sizeof(mreqn)) == SOCKET_ERROR) {
+            return SOCKET_ERROR;
+        }
+        // The audio stream is unicast
+        int unicast_idx = htonl(idx);
+        return SetOption(IPPROTO_IP, IP_UNICAST_IF, &unicast_idx, sizeof(unicast_idx));
 #else
-        // macOS / BSD: IP_BOUND_IF sets both the bind interface and the
-        // multicast outgoing interface in one call. Setsockopt level
-        // IPPROTO_IP, optname IP_BOUND_IF, optval is an unsigned int ifindex.
-        // We deliberately set this for slave sendto as well as the master
-        // join, even though JoinMCastGroup would also do it; the slave never
-        // calls JoinMCastGroup, so this is the slave's only pin point.
+        // macOS / BSD: covers both multicast and unicast
         return SetOption(IPPROTO_IP, IP_BOUND_IF, &idx, sizeof(idx));
 #endif
     }

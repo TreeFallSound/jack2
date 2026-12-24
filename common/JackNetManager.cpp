@@ -926,6 +926,9 @@ namespace Jack
             jack_info("Takes physical %d MIDI output(s) for slave", params.fReturnMidiChannels);
         }
 
+        // The master copies this socket. fSocket itself is pinned by JoinMCastGroup().
+        fSocket.SetMulticastIF(fMulticastIF);
+
         //create a new master and add it to the list
         JackNetMaster* master = new JackNetMaster(fSocket, params, fMulticastIP);
         if (master->Init(fAutoConnect)) {

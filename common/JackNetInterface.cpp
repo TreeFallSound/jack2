@@ -19,6 +19,7 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #include "JackNetInterface.h"
 #include "JackException.h"
 #include "JackError.h"
+#include "JackTime.h"
 
 #include <assert.h>
 
@@ -703,6 +704,12 @@ namespace Jack
 
         // socket
         if (fSocket.NewSocket() == SOCKET_ERROR) {
+            if (fSocket.HasMulticastIF()) {
+                // The interface may come back
+                jack_error("Can't use the network interface : %s", StrError(NET_ERROR_CODE));
+                JackSleep(SLAVE_INIT_TIMEOUT);
+                return NET_CONNECT_ERROR;
+            }
             jack_error("Fatal error : network unreachable - %s", StrError(NET_ERROR_CODE));
             return NET_SOCKET_ERROR;
         }
@@ -737,6 +744,11 @@ namespace Jack
             SessionParamsHToN(&fParams, &net_params);
             if (fSocket.SendTo(&net_params, sizeof(session_params_t), 0, fMulticastIP) == SOCKET_ERROR) {
                 jack_error("Error in data send : %s", StrError(NET_ERROR_CODE));
+                if (fSocket.HasMulticastIF()) {
+                    // The interface may have a new address: start again with a new socket
+                    JackSleep(SLAVE_INIT_TIMEOUT);
+                    return NET_SEND_ERROR;
+                }
             }
 
             // filter incoming packets : don't exit while no error is detected

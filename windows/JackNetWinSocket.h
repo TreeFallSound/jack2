@@ -91,7 +91,8 @@ namespace Jack
             int JoinMCastGroup(const char* mcast_ip, const char* ifname);
             // Slave-side outgoing interface pin. See JackNetUnixSocket.h.
             // No-op on Windows; the legacy kernel-picks behavior is preserved.
-            int SetMulticastIF(const char* ifname);
+            void SetMulticastIF(const char* ifname);
+            bool HasMulticastIF();
 
             //options management
             int SetOption(int level, int optname, const void* optval, SOCKLEN optlen);
