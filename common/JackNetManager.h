@@ -131,6 +131,7 @@ namespace Jack
             int KillMaster(session_params_t* params);
             void RemoveMaster(master_list_it_t master_it);
             void ReapMasters();
+            bool HasMaster(const char* name);
             int SyncCallback(jack_transport_state_t state, jack_position_t* pos);
             int CountIO(const char* type, int flags);
             void ShutDown();

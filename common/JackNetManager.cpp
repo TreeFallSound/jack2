@@ -865,6 +865,11 @@ namespace Jack
                 switch (GetPacketType(&host_params))
                 {
                     case SLAVE_AVAILABLE:
+                        // Replacing it would loop: the slave stays connected to the old master
+                        if (HasMaster(host_params.fName)) {
+                            jack_log("NetMaster '%s' is already running, announce ignored", host_params.fName);
+                            break;
+                        }
                         if ((net_master = InitMaster(host_params))) {
                             SessionParamsDisplay(&net_master->fParams);
                         } else {
@@ -969,6 +974,16 @@ namespace Jack
         }
         fMasterList.erase(master_it);
         delete master;
+    }
+
+    bool JackNetMasterManager::HasMaster(const char* name)
+    {
+        for (master_list_it_t it = fMasterList.begin(); it != fMasterList.end(); it++) {
+            if (strcmp((*it)->fParams.fName, name) == 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // Remove the masters that stopped by themselves (see JackNetMasterInterface::Exit).
