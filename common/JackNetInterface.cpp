@@ -202,6 +202,9 @@ namespace Jack
     int JackNetInterface::MidiRecv(packet_header_t* rx_head, NetMidiBuffer* buffer, uint& recvd_midi_pckt)
     {
         int rx_bytes = Recv(rx_head->fPacketSize, 0);
+        if (rx_bytes == SOCKET_ERROR) {
+            return SOCKET_ERROR;
+        }
         fRxHeader.fCycle = rx_head->fCycle;
         fRxHeader.fIsLastPckt = rx_head->fIsLastPckt;
         buffer->RenderFromNetwork(rx_head->fSubCycle, rx_bytes - HEADER_SIZE);
@@ -217,6 +220,9 @@ namespace Jack
     int JackNetInterface::AudioRecv(packet_header_t* rx_head, NetAudioBuffer* buffer)
     {
         int rx_bytes = Recv(rx_head->fPacketSize, 0);
+        if (rx_bytes == SOCKET_ERROR) {
+            return SOCKET_ERROR;
+        }
         fRxHeader.fCycle = rx_head->fCycle;
         fRxHeader.fSubCycle = rx_head->fSubCycle;
         fRxHeader.fIsLastPckt = rx_head->fIsLastPckt;
@@ -550,6 +556,10 @@ namespace Jack
                     case 's':   // sync
                         jack_info("NetMaster : missing last data packet from '%s'", fParams.fName);
                         return FinishRecv(fNetAudioPlaybackBuffer);
+                }
+
+                if (rx_bytes == SOCKET_ERROR) {
+                    return SOCKET_ERROR;
                 }
             }
         }
