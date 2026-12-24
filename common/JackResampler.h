@@ -22,12 +22,41 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 
 #include "ringbuffer.h"
 #include "types.h"
+#include "JackTime.h"
+#include <atomic>
 
 namespace Jack
 {
 
 #define DEFAULT_RB_SIZE 32768
 #define DEFAULT_ADAPTATIVE_SIZE 2048
+
+/*!
+\brief Limits a message that can repeat on every cycle to one per second.
+*/
+
+class JackFailureCounter
+{
+
+    private:
+
+        std::atomic<uint32_t> fCount;
+        std::atomic<uint32_t> fLastReport; // in seconds
+
+    public:
+
+        JackFailureCounter():fCount(0), fLastReport(0)
+        {}
+
+        // Returns the number of failures to report, or 0 to stay silent.
+        uint32_t Add()
+        {
+            fCount++;
+            uint32_t now = uint32_t(GetMicroSeconds() / 1000000) + 1;
+            return (fLastReport.exchange(now) != now) ? fCount.exchange(0) : 0;
+        }
+
+};
 
 inline float Range(float min, float max, float val)
 {

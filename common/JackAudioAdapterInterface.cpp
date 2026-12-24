@@ -285,7 +285,10 @@ namespace Jack
         }
         // Reset all ringbuffers in case of failure
         if (failure) {
-            jack_error("JackAudioAdapterInterface::PushAndPull ringbuffer failure... reset");
+            static JackFailureCounter failure_counter;
+            if (uint32_t failures = failure_counter.Add()) {
+                jack_error("JackAudioAdapterInterface::PushAndPull ringbuffer failure... reset; failures since last report = %u", failures);
+            }
             if (fAdaptative) {
                 GrowRingBufferSize();
                 jack_info("Ringbuffer size = %d frames", fRingbufferCurSize);
