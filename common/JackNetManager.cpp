@@ -935,8 +935,9 @@ namespace Jack
                 fMasterConnectionList[params->fName].clear();
                 (*master_it)->SaveConnections(fMasterConnectionList[params->fName]);
             }
+            JackNetMaster* master = *master_it;
             fMasterList.erase(master_it);
-            delete (*master_it);
+            delete master;
             return 1;
         }
         return 0;
