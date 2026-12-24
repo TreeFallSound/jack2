@@ -39,6 +39,8 @@ namespace Jack
         fSendTransportData.fState = -1;
         fReturnTransportData.fState = -1;
         fLastTransportState = -1;
+        fDiag.fEnabled = (getenv("JACK_NETJACK_DIAGNOSTICS") != NULL);
+        fDiag.Reset(GetMicroSeconds());
         int port_index;
 
         //jack audio ports
@@ -468,6 +470,45 @@ namespace Jack
         }
     }
 
+    void JackNetMaster::Diagnostics::Reset(jack_time_t now)
+    {
+        fLastReport = now;
+        fStageStart = now;
+        fCycles = fSyncErrors = fDataErrors = fSlowCycles = fMaxCycle = 0;
+        memset(fMaxStage, 0, sizeof(fMaxStage));
+    }
+
+    void JackNetMaster::Diagnostics::EndStage(int stage)
+    {
+        if (fEnabled) {
+            jack_time_t now = GetMicroSeconds();
+            fMaxStage[stage] = max(fMaxStage[stage], uint32_t(now - fStageStart));
+            fStageStart = now;
+        }
+    }
+
+    void JackNetMaster::EndDiagnosticsCycle(jack_time_t start)
+    {
+        if (!fDiag.fEnabled) {
+            return;
+        }
+
+        jack_time_t now = GetMicroSeconds();
+        uint32_t duration = uint32_t(now - start);
+        fDiag.fCycles++;
+        fDiag.fMaxCycle = max(fDiag.fMaxCycle, duration);
+        if (uint64_t(duration) * fParams.fSampleRate > uint64_t(fParams.fPeriodSize) * 1000000) {
+            fDiag.fSlowCycles++;
+        }
+
+        if (now - fDiag.fLastReport >= 5000000) {
+            jack_info("NetMaster '%s' : cycles = %u slow = %u sync errors = %u data errors = %u, max usec : cycle = %u sync send = %u data send = %u sync recv = %u data recv = %u",
+                fParams.fName, fDiag.fCycles, fDiag.fSlowCycles, fDiag.fSyncErrors, fDiag.fDataErrors,
+                fDiag.fMaxCycle, fDiag.fMaxStage[0], fDiag.fMaxStage[1], fDiag.fMaxStage[2], fDiag.fMaxStage[3]);
+            fDiag.Reset(now);
+        }
+    }
+
     int JackNetMaster::Process()
     {
         if (!fRunning) {
@@ -532,9 +573,13 @@ namespace Jack
         // encode the first packet
         EncodeSyncPacket();
 
+        jack_time_t diag_start = fDiag.fEnabled ? GetMicroSeconds() : 0;
+        fDiag.fStageStart = diag_start;
+
         if (SyncSend() == SOCKET_ERROR) {
             return SOCKET_ERROR;
         }
+        fDiag.EndStage(0);
 
 #ifdef JACK_MONITOR
         fNetTimeMon->Add((((float)(GetMicroSeconds() - begin_time)) / (float) fPeriodUsecs) * 100.f);
@@ -544,6 +589,7 @@ namespace Jack
         if (DataSend() == SOCKET_ERROR) {
             return SOCKET_ERROR;
         }
+        fDiag.EndStage(1);
 
 #ifdef JACK_MONITOR
         fNetTimeMon->Add((((float)(GetMicroSeconds() - begin_time)) / (float) fPeriodUsecs) * 100.f);
@@ -551,6 +597,7 @@ namespace Jack
 
         // receive sync
         int res = SyncRecv();
+        fDiag.EndStage(2);
         switch (res) {
         
             case NET_SYNCHING:
@@ -558,6 +605,7 @@ namespace Jack
                 return res;
                 
             case SYNC_PACKET_ERROR:
+                 fDiag.fSyncErrors++;
                  // Since sync packet is incorrect, don't decode it and continue with data
                  break;
                 
@@ -574,6 +622,8 @@ namespace Jack
       
         // receive data
         res = DataRecv();
+        fDiag.EndStage(3);
+        EndDiagnosticsCycle(diag_start);
         switch (res) {
         
             case 0:
@@ -581,6 +631,7 @@ namespace Jack
                 return res;
                 
             case DATA_PACKET_ERROR:
+                fDiag.fDataErrors++;
                 // Well not a real XRun...
                 JackServerGlobals::fInstance->GetEngine()->NotifyClientXRun(ALL_CLIENTS);
                 break;

@@ -61,6 +61,24 @@ namespace Jack
             //sync and transport
             int fLastTransportState;
 
+            // Optional report, see JACK_NETJACK_DIAGNOSTICS. Only used by the RT thread.
+            struct Diagnostics {
+                bool fEnabled;
+                jack_time_t fLastReport;
+                jack_time_t fStageStart;
+                uint32_t fCycles;
+                uint32_t fSyncErrors;
+                uint32_t fDataErrors;
+                uint32_t fSlowCycles;
+                uint32_t fMaxCycle;
+                uint32_t fMaxStage[4]; // sync send, data send, sync recv, data recv
+
+                void Reset(jack_time_t now);
+                void EndStage(int stage);
+            } fDiag;
+
+            void EndDiagnosticsCycle(jack_time_t start);
+
             //monitoring
 #ifdef JACK_MONITOR
             jack_time_t fPeriodUsecs;
