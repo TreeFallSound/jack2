@@ -447,10 +447,12 @@ namespace Jack
     int JackNetMaster::SetProcess(jack_nframes_t nframes, void* arg)
     {
         try {
-            return static_cast<JackNetMaster*>(arg)->Process();
-        } catch (JackNetException& e) {
-            return 0;
-        }
+            static_cast<JackNetMaster*>(arg)->Process();
+        } catch (JackNetException& e) {}
+        // Never report an error: JackClient would then deactivate itself on this RT
+        // thread, and deadlock JackEngine if the manager removes the master meanwhile.
+        // A failed master stays idle until JackNetMasterManager::ReapMasters().
+        return 0;
     }
     
     void JackNetMaster::SetConnectCallback(jack_port_id_t a, jack_port_id_t b, int connect, void* arg)
@@ -847,7 +849,10 @@ namespace Jack
             session_params_t net_params;
             rx_bytes = fSocket.CatchHost(&net_params, sizeof(session_params_t), 0);
             SessionParamsNToH(&net_params, &host_params);
-            
+
+            // At least every MANAGER_INIT_TIMEOUT, and before a slave is given a new master
+            ReapMasters();
+
             if ((rx_bytes == SOCKET_ERROR) && (fSocket.GetError() != NET_NO_DATA)) {
                 jack_error("Error in receive : %s", StrError(NET_ERROR_CODE));
                 if (++attempt == 10) {
@@ -949,16 +954,35 @@ namespace Jack
 
         master_list_it_t master_it = FindMaster(params->fID);
         if (master_it != fMasterList.end()) {
-            if (fAutoSave) {
-                fMasterConnectionList[params->fName].clear();
-                (*master_it)->SaveConnections(fMasterConnectionList[params->fName]);
-            }
-            JackNetMaster* master = *master_it;
-            fMasterList.erase(master_it);
-            delete master;
+            RemoveMaster(master_it);
             return 1;
         }
         return 0;
+    }
+
+    void JackNetMasterManager::RemoveMaster(master_list_it_t master_it)
+    {
+        JackNetMaster* master = *master_it;
+        if (fAutoSave) {
+            fMasterConnectionList[master->fParams.fName].clear();
+            master->SaveConnections(fMasterConnectionList[master->fParams.fName]);
+        }
+        fMasterList.erase(master_it);
+        delete master;
+    }
+
+    // Remove the masters that stopped by themselves (see JackNetMasterInterface::Exit).
+    // Their KILL_MASTER request may never arrive, for instance when the link is down.
+    void JackNetMasterManager::ReapMasters()
+    {
+        master_list_it_t it = fMasterList.begin();
+        while (it != fMasterList.end()) {
+            master_list_it_t current = it++;
+            if (!(*current)->IsRunning()) {
+                jack_info("Removing stopped NetMaster '%s'", (*current)->fParams.fName);
+                RemoveMaster(current);
+            }
+        }
     }
 }//namespace
 

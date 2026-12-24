@@ -425,8 +425,6 @@ namespace Jack
         jack_error("Recv connection lost error = %s, '%s' exiting", StrError(NET_ERROR_CODE), fParams.fName);
         // ask to the manager to properly remove the master
         Exit();
-        // UGLY temporary way to be sure the thread does not call code possibly causing a deadlock in JackEngine.
-        ThreadExit();
     }
 
      void JackNetMasterInterface::FatalSendError()
@@ -435,8 +433,6 @@ namespace Jack
         jack_error("Send connection lost error = %s, '%s' exiting", StrError(NET_ERROR_CODE), fParams.fName);
         // ask to the manager to properly remove the master
         Exit();
-        // UGLY temporary way to be sure the thread does not call code possibly causing a deadlock in JackEngine.
-        ThreadExit();
     }
 
     int JackNetMasterInterface::Recv(size_t size, int flags)
