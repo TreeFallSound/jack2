@@ -243,21 +243,25 @@ namespace Jack
         for (port_index = 0; port_index < fParams.fSendAudioChannels; port_index++) {
             if (fAudioCapturePorts[port_index]) {
                 jack_port_unregister(fClient, fAudioCapturePorts[port_index]);
+                fAudioCapturePorts[port_index] = NULL;
             }
         }
         for (port_index = 0; port_index < fParams.fReturnAudioChannels; port_index++) {
             if (fAudioPlaybackPorts[port_index]) {
                 jack_port_unregister(fClient, fAudioPlaybackPorts[port_index]);
+                fAudioPlaybackPorts[port_index] = NULL;
             }
         }
         for (port_index = 0; port_index < fParams.fSendMidiChannels; port_index++) {
             if (fMidiCapturePorts[port_index]) {
                 jack_port_unregister(fClient, fMidiCapturePorts[port_index]);
+                fMidiCapturePorts[port_index] = NULL;
             }
         }
         for (port_index = 0; port_index < fParams.fReturnMidiChannels; port_index++) {
             if (fMidiPlaybackPorts[port_index]) {
                 jack_port_unregister(fClient, fMidiPlaybackPorts[port_index]);
+                fMidiPlaybackPorts[port_index] = NULL;
             }
         }
     }
@@ -395,9 +399,14 @@ namespace Jack
         JackNetMaster* obj = static_cast<JackNetMaster*>(arg);
         jack_nframes_t port_latency = jack_get_buffer_size(obj->fClient);
         jack_latency_range_t range;
+
+        // Unregistering a port re-enters this callback: FreePorts() clears each slot as it goes.
         
         //audio
         for (int i = 0; i < obj->fParams.fSendAudioChannels; i++) {
+            if (!obj->fAudioCapturePorts[i]) {
+                continue;
+            }
             //port latency
             range.min = range.max = float(obj->fParams.fNetworkLatency * port_latency) / 2.f;
             jack_port_set_latency_range(obj->fAudioCapturePorts[i], JackPlaybackLatency, &range);
@@ -405,6 +414,9 @@ namespace Jack
         
         //audio
         for (int i = 0; i < obj->fParams.fReturnAudioChannels; i++) {
+            if (!obj->fAudioPlaybackPorts[i]) {
+                continue;
+            }
             //port latency
             range.min = range.max = float(obj->fParams.fNetworkLatency * port_latency) / 2.f + ((obj->fParams.fSlaveSyncMode) ? 0 : port_latency);
             jack_port_set_latency_range(obj->fAudioPlaybackPorts[i], JackCaptureLatency, &range);
@@ -412,6 +424,9 @@ namespace Jack
         
         //midi
         for (int i = 0; i < obj->fParams.fSendMidiChannels; i++) {
+            if (!obj->fMidiCapturePorts[i]) {
+                continue;
+            }
             //port latency
             range.min = range.max = float(obj->fParams.fNetworkLatency * port_latency) / 2.f;
             jack_port_set_latency_range(obj->fMidiCapturePorts[i], JackPlaybackLatency, &range);
@@ -419,6 +434,9 @@ namespace Jack
     
         //midi
         for (int i = 0; i < obj->fParams.fReturnMidiChannels; i++) {
+            if (!obj->fMidiPlaybackPorts[i]) {
+                continue;
+            }
             //port latency
             range.min = range.max = obj->fParams.fNetworkLatency * port_latency + ((obj->fParams.fSlaveSyncMode) ? 0 : port_latency);
             jack_port_set_latency_range(obj->fMidiPlaybackPorts[i], JackCaptureLatency, &range);
