@@ -1,7 +1,7 @@
 ChangeLog
 #########
 
-* Unreleased (sastraxi fork)
+* Unreleased (TreeFallSound fork)
 
   * netadapter: clear PI controller integrator on ringbuffer reset.
     ``JackPIControler::OurOfBounds()`` exists for this but had zero call
@@ -32,6 +32,20 @@ ChangeLog
     in the JackRouter repo ``check_jack``s a pre-installed jack2 and
     refuses to build without one — without this, fresh JackRouter users
     on Apple Silicon have no way to get the multicast-pin code.
+  * netmanager: recover from a slave that disappears. Dead masters are removed
+    from the manager thread instead of stalling the graph.
+  * netmanager: fix a use-after-free when a master is removed, and the use of
+    unregistered ports in the latency callback.
+  * netmanager: one master per slave name; repeated announces are ignored.
+  * ``JACK_NETJACK_MULTICAST_IF`` now covers the unicast audio stream too, and is
+    applied again on each reconnection. If the interface is missing, the slave
+    waits for it instead of using another one.
+  * ``JACK_NETJACK_DIAGNOSTICS`` logs the timing of each master every 5 seconds.
+  * macOS: client realtime threads join the CoreAudio device workgroup.
+    ``JACK_NO_WORKGROUP`` opts out. ``JACK_PROTOCOL_VERSION`` is now 10: update
+    the server and libjack together.
+  * SIGPIPE no longer stops the server.
+  * Adapters: ring buffer failures are logged at most once per second.
 
 * 1.9.22 (2023-02-02)
 

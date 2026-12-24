@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a macOS .pkg installer for the sastraxi/jack2 fork.
+# Build a macOS .pkg installer for the TreeFallSound/jack2 fork.
 #
 # The fork carries the pi-stomp/JackBridge patches on top of upstream
 # v1.9.22 (PI controller reset, master-side and slave-side multicast
@@ -30,14 +30,14 @@ STAGING="$BUILD/staging-pkg"
 PKG_OUT_DIR="$BUILD"
 
 # Version: explicit arg wins, else derived from the fork's commit count
-# past v1.9.22 + a short SHA. e.g. 1.9.22+sastraxi.3.gb3bfc408
+# past v1.9.22 + a short SHA. e.g. 1.9.22+treefallsound.3.gb3bfc408
 if [ $# -ge 1 ]; then
     VERSION="$1"
 else
     BASE="1.9.22"
     COUNT=$(git rev-list --count "v1.9.22..HEAD" 2>/dev/null || echo "0")
     SHORT=$(git rev-parse --short HEAD)
-    VERSION="${BASE}+sastraxi.${COUNT}.g${SHORT}"
+    VERSION="${BASE}+treefallsound.${COUNT}.g${SHORT}"
 fi
 
 echo "==> jack2 fork @ $(git rev-parse --short HEAD) ($(git log -1 --pretty=%s))"
@@ -77,21 +77,15 @@ python3 ./waf install --destdir="$STAGING"
 
 echo
 echo "==> build the .pkg"
-PKG_ID="com.sastraxi.jack2"
+PKG_ID="com.treefallsound.jack2"
 PKG_OUT="$PKG_OUT_DIR/jack2-${VERSION}.pkg"
 
-# --root: the directory whose contents become the payload (so the
-#         payload layout matches the install-location layout, /usr/local/...)
-# --install-location: the absolute path the payload is rooted at on
-#         the target. The pkg is relocatable to any prefix only if we
-#         don't hardcode paths in dylibs, but our jackd and dylibs use
-#         absolute @rpath-style install_names, so /usr/local is the
-#         only sensible install-location for this fork.
+# waf put the files in $STAGING/usr/local, so the package root is /
 pkgbuild \
     --root "$STAGING" \
     --identifier "$PKG_ID" \
     --version "$VERSION" \
-    --install-location /usr/local \
+    --install-location / \
     --ownership recommended \
     "$PKG_OUT"
 

@@ -22,6 +22,7 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 
 #include "JackNetTool.h"
 #include <limits.h>
+#include <atomic>
 
 namespace Jack
 {
@@ -153,7 +154,8 @@ namespace Jack
 
         protected:
 
-            bool fRunning;
+            // Cleared by Exit(), possibly on the RT thread; read by the manager thread.
+            std::atomic<bool> fRunning;
             int fCurrentCycleOffset;
             int fMaxCycleOffset;
             bool fSynched;
@@ -198,6 +200,8 @@ namespace Jack
 
             virtual~JackNetMasterInterface()
             {}
+
+            bool IsRunning() const { return fRunning; }
     };
 
     /**

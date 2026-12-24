@@ -47,6 +47,9 @@ namespace Jack
 
             struct sockaddr_in fSendAddr;
             struct sockaddr_in fRecvAddr;
+            char fMulticastIF[16];
+
+            int ApplyMulticastIF();
         #if defined(__sun__) || defined(sun)
             int WaitRead();
             int WaitWrite();
@@ -91,15 +94,11 @@ namespace Jack
             // wrong one via the unicast default route. Pass NULL or "" to
             // keep the legacy INADDR_ANY behavior.
             int JoinMCastGroup(const char* mcast_ip, const char* ifname);
-            // Pin the outgoing interface for multicast packets. Slave side:
-            // sendto() to the multicast group will go out this interface
-            // regardless of what the kernel's unicast/multicast route table
-            // says. Required on hosts whose default route is on the wrong
-            // interface (e.g. wifi) but whose netJACK2 link is on a different
-            // one (e.g. direct-cable eth0/en7). ifname == NULL or "" is a
-            // no-op so the legacy behavior (kernel chooses interface) is
-            // preserved when the env var is unset.
-            int SetMulticastIF(const char* ifname);
+            // Send everything, multicast and unicast, through this interface whatever
+            // the route table says. Applied by NewSocket(), which fails when the
+            // interface is missing. NULL or "" lets the kernel choose.
+            void SetMulticastIF(const char* ifname);
+            bool HasMulticastIF();
 
             //options management
             int SetOption(int level, int optname, const void* optval, socklen_t optlen);

@@ -24,6 +24,10 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 namespace Jack
 {
 
+// Shared by all ring buffers: they usually fail together, one per channel.
+static JackFailureCounter gReadFailures;
+static JackFailureCounter gWriteFailures;
+
 JackRingBuffer::JackRingBuffer(int size):fRingBufferSize(size)
 {
     fRingBuffer = jack_ringbuffer_create(sizeof(jack_default_audio_sample_t) * fRingBufferSize);
@@ -61,7 +65,9 @@ unsigned int JackRingBuffer::Read(jack_default_audio_sample_t* buffer, unsigned 
     jack_log("JackRingBuffer::Read input available = %ld", len / sizeof(jack_default_audio_sample_t));
 
     if (len < frames * sizeof(jack_default_audio_sample_t)) {
-        jack_error("JackRingBuffer::Read : producer too slow, missing frames = %d", frames);
+        if (uint32_t failures = gReadFailures.Add()) {
+            jack_error("JackRingBuffer::Read : producer too slow, missing frames = %d; failures since last report = %u", frames, failures);
+        }
         return 0;
     } else {
         jack_ringbuffer_read(fRingBuffer, (char*)buffer, frames * sizeof(jack_default_audio_sample_t));
@@ -75,7 +81,9 @@ unsigned int JackRingBuffer::Write(jack_default_audio_sample_t* buffer, unsigned
     jack_log("JackRingBuffer::Write output available = %ld", len / sizeof(jack_default_audio_sample_t));
 
     if (len < frames * sizeof(jack_default_audio_sample_t)) {
-        jack_error("JackRingBuffer::Write : consumer too slow, skip frames = %d", frames);
+        if (uint32_t failures = gWriteFailures.Add()) {
+            jack_error("JackRingBuffer::Write : consumer too slow, skip frames = %d; failures since last report = %u", frames, failures);
+        }
         return 0;
     } else {
         jack_ringbuffer_write(fRingBuffer, (char*)buffer, frames * sizeof(jack_default_audio_sample_t));
@@ -89,7 +97,9 @@ unsigned int JackRingBuffer::Read(void* buffer, unsigned int bytes)
     jack_log("JackRingBuffer::Read input available = %ld", len);
 
     if (len < bytes) {
-        jack_error("JackRingBuffer::Read : producer too slow, missing bytes = %d", bytes);
+        if (uint32_t failures = gReadFailures.Add()) {
+            jack_error("JackRingBuffer::Read : producer too slow, missing bytes = %d; failures since last report = %u", bytes, failures);
+        }
         return 0;
     } else {
         jack_ringbuffer_read(fRingBuffer, (char*)buffer, bytes);
@@ -103,7 +113,9 @@ unsigned int JackRingBuffer::Write(void* buffer, unsigned int bytes)
     jack_log("JackRingBuffer::Write output available = %ld", len);
 
     if (len < bytes) {
-        jack_error("JackRingBuffer::Write : consumer too slow, skip bytes = %d", bytes);
+        if (uint32_t failures = gWriteFailures.Add()) {
+            jack_error("JackRingBuffer::Write : consumer too slow, skip bytes = %d; failures since last report = %u", bytes, failures);
+        }
         return 0;
     } else {
         jack_ringbuffer_write(fRingBuffer, (char*)buffer, bytes);

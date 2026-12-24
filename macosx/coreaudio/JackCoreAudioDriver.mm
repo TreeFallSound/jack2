@@ -2161,7 +2161,11 @@ int JackCoreAudioDriver::Open(jack_nframes_t buffer_size,
     if (AddListeners() < 0) {
         goto error;
     }
-  
+
+    // CoreAudio puts its own IO thread in the device workgroup, not our clients' threads
+    GetEngineControl()->fCoreAudioDeviceID = (UInt32)fDeviceID;
+    jack_info("JackCoreAudioDriver::Open : published CoreAudio device %d for client workgroup joins", fDeviceID);
+
     return noErr;
 
 error:
@@ -2172,6 +2176,8 @@ error:
 int JackCoreAudioDriver::Close()
 {
     jack_log("JackCoreAudioDriver::Close");
+
+    GetEngineControl()->fCoreAudioDeviceID = 0;
 
     // Generic audio driver close
     int res = JackAudioDriver::Close();

@@ -88,6 +88,9 @@ struct SERVER_EXPORT JackEngineControl : public JackShmMem
     // Timer
     alignas(UInt32) alignas(JackFrameTimer) JackFrameTimer fFrameTimer;
 
+    // CoreAudio device whose workgroup client RT threads join, 0 if none
+    UInt32 fCoreAudioDeviceID;
+
 #ifdef JACK_MONITOR
     JackEngineProfiling fProfiler;
 #endif
@@ -131,6 +134,7 @@ struct SERVER_EXPORT JackEngineControl : public JackShmMem
         fXrunDelayedUsecs = 0.f;
         fClockSource = clock;
         fDriverNum = 0;
+        fCoreAudioDeviceID = 0;
     }
 
     ~JackEngineControl()

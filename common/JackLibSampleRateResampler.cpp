@@ -23,6 +23,9 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 namespace Jack
 {
 
+static JackFailureCounter gReadFailures;
+static JackFailureCounter gWriteFailures;
+
 JackLibSampleRateResampler::JackLibSampleRateResampler()
     :JackResampler()
 {
@@ -119,8 +122,9 @@ unsigned int JackLibSampleRateResampler::ReadResample(jack_default_audio_sample_
     }
 
     if (written_frames < frames) {
-        jack_error("Output available = %ld", available_frames);
-        jack_error("JackLibSampleRateResampler::ReadResample error written_frames = %ld", written_frames);
+        if (uint32_t failures = gReadFailures.Add()) {
+            jack_error("JackLibSampleRateResampler::ReadResample error available = %u written_frames = %u; failures since last report = %u", available_frames, written_frames, failures);
+        }
     }
 
     return written_frames;
@@ -169,8 +173,9 @@ unsigned int JackLibSampleRateResampler::WriteResample(jack_default_audio_sample
     }
 
     if (read_frames < frames) {
-        jack_error("Input available = %ld", available_frames);
-        jack_error("JackLibSampleRateResampler::WriteResample error read_frames = %ld", read_frames);
+        if (uint32_t failures = gWriteFailures.Add()) {
+            jack_error("JackLibSampleRateResampler::WriteResample error available = %u read_frames = %u; failures since last report = %u", available_frames, read_frames, failures);
+        }
     }
 
     return read_frames;

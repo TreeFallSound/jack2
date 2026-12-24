@@ -39,6 +39,8 @@ namespace Jack
         fSendTransportData.fState = -1;
         fReturnTransportData.fState = -1;
         fLastTransportState = -1;
+        fDiag.fEnabled = (getenv("JACK_NETJACK_DIAGNOSTICS") != NULL);
+        fDiag.Reset(GetMicroSeconds());
         int port_index;
 
         //jack audio ports
@@ -243,21 +245,25 @@ namespace Jack
         for (port_index = 0; port_index < fParams.fSendAudioChannels; port_index++) {
             if (fAudioCapturePorts[port_index]) {
                 jack_port_unregister(fClient, fAudioCapturePorts[port_index]);
+                fAudioCapturePorts[port_index] = NULL;
             }
         }
         for (port_index = 0; port_index < fParams.fReturnAudioChannels; port_index++) {
             if (fAudioPlaybackPorts[port_index]) {
                 jack_port_unregister(fClient, fAudioPlaybackPorts[port_index]);
+                fAudioPlaybackPorts[port_index] = NULL;
             }
         }
         for (port_index = 0; port_index < fParams.fSendMidiChannels; port_index++) {
             if (fMidiCapturePorts[port_index]) {
                 jack_port_unregister(fClient, fMidiCapturePorts[port_index]);
+                fMidiCapturePorts[port_index] = NULL;
             }
         }
         for (port_index = 0; port_index < fParams.fReturnMidiChannels; port_index++) {
             if (fMidiPlaybackPorts[port_index]) {
                 jack_port_unregister(fClient, fMidiPlaybackPorts[port_index]);
+                fMidiPlaybackPorts[port_index] = NULL;
             }
         }
     }
@@ -395,9 +401,14 @@ namespace Jack
         JackNetMaster* obj = static_cast<JackNetMaster*>(arg);
         jack_nframes_t port_latency = jack_get_buffer_size(obj->fClient);
         jack_latency_range_t range;
+
+        // Unregistering a port re-enters this callback: FreePorts() clears each slot as it goes.
         
         //audio
         for (int i = 0; i < obj->fParams.fSendAudioChannels; i++) {
+            if (!obj->fAudioCapturePorts[i]) {
+                continue;
+            }
             //port latency
             range.min = range.max = float(obj->fParams.fNetworkLatency * port_latency) / 2.f;
             jack_port_set_latency_range(obj->fAudioCapturePorts[i], JackPlaybackLatency, &range);
@@ -405,6 +416,9 @@ namespace Jack
         
         //audio
         for (int i = 0; i < obj->fParams.fReturnAudioChannels; i++) {
+            if (!obj->fAudioPlaybackPorts[i]) {
+                continue;
+            }
             //port latency
             range.min = range.max = float(obj->fParams.fNetworkLatency * port_latency) / 2.f + ((obj->fParams.fSlaveSyncMode) ? 0 : port_latency);
             jack_port_set_latency_range(obj->fAudioPlaybackPorts[i], JackCaptureLatency, &range);
@@ -412,6 +426,9 @@ namespace Jack
         
         //midi
         for (int i = 0; i < obj->fParams.fSendMidiChannels; i++) {
+            if (!obj->fMidiCapturePorts[i]) {
+                continue;
+            }
             //port latency
             range.min = range.max = float(obj->fParams.fNetworkLatency * port_latency) / 2.f;
             jack_port_set_latency_range(obj->fMidiCapturePorts[i], JackPlaybackLatency, &range);
@@ -419,6 +436,9 @@ namespace Jack
     
         //midi
         for (int i = 0; i < obj->fParams.fReturnMidiChannels; i++) {
+            if (!obj->fMidiPlaybackPorts[i]) {
+                continue;
+            }
             //port latency
             range.min = range.max = obj->fParams.fNetworkLatency * port_latency + ((obj->fParams.fSlaveSyncMode) ? 0 : port_latency);
             jack_port_set_latency_range(obj->fMidiPlaybackPorts[i], JackCaptureLatency, &range);
@@ -429,10 +449,12 @@ namespace Jack
     int JackNetMaster::SetProcess(jack_nframes_t nframes, void* arg)
     {
         try {
-            return static_cast<JackNetMaster*>(arg)->Process();
-        } catch (JackNetException& e) {
-            return 0;
-        }
+            static_cast<JackNetMaster*>(arg)->Process();
+        } catch (JackNetException& e) {}
+        // Never report an error: JackClient would then deactivate itself on this RT
+        // thread, and deadlock JackEngine if the manager removes the master meanwhile.
+        // A failed master stays idle until JackNetMasterManager::ReapMasters().
+        return 0;
     }
     
     void JackNetMaster::SetConnectCallback(jack_port_id_t a, jack_port_id_t b, int connect, void* arg)
@@ -445,6 +467,45 @@ namespace Jack
         jack_info("JackNetMaster::ConnectCallback a = %d b = %d connect = %d", a, b, connect);
         if (connect) {
             jack_connect(fClient, jack_port_name(jack_port_by_id(fClient, a)), "system:playback_1");
+        }
+    }
+
+    void JackNetMaster::Diagnostics::Reset(jack_time_t now)
+    {
+        fLastReport = now;
+        fStageStart = now;
+        fCycles = fSyncErrors = fDataErrors = fSlowCycles = fMaxCycle = 0;
+        memset(fMaxStage, 0, sizeof(fMaxStage));
+    }
+
+    void JackNetMaster::Diagnostics::EndStage(int stage)
+    {
+        if (fEnabled) {
+            jack_time_t now = GetMicroSeconds();
+            fMaxStage[stage] = max(fMaxStage[stage], uint32_t(now - fStageStart));
+            fStageStart = now;
+        }
+    }
+
+    void JackNetMaster::EndDiagnosticsCycle(jack_time_t start)
+    {
+        if (!fDiag.fEnabled) {
+            return;
+        }
+
+        jack_time_t now = GetMicroSeconds();
+        uint32_t duration = uint32_t(now - start);
+        fDiag.fCycles++;
+        fDiag.fMaxCycle = max(fDiag.fMaxCycle, duration);
+        if (uint64_t(duration) * fParams.fSampleRate > uint64_t(fParams.fPeriodSize) * 1000000) {
+            fDiag.fSlowCycles++;
+        }
+
+        if (now - fDiag.fLastReport >= 5000000) {
+            jack_info("NetMaster '%s' : cycles = %u slow = %u sync errors = %u data errors = %u, max usec : cycle = %u sync send = %u data send = %u sync recv = %u data recv = %u",
+                fParams.fName, fDiag.fCycles, fDiag.fSlowCycles, fDiag.fSyncErrors, fDiag.fDataErrors,
+                fDiag.fMaxCycle, fDiag.fMaxStage[0], fDiag.fMaxStage[1], fDiag.fMaxStage[2], fDiag.fMaxStage[3]);
+            fDiag.Reset(now);
         }
     }
 
@@ -512,9 +573,13 @@ namespace Jack
         // encode the first packet
         EncodeSyncPacket();
 
+        jack_time_t diag_start = fDiag.fEnabled ? GetMicroSeconds() : 0;
+        fDiag.fStageStart = diag_start;
+
         if (SyncSend() == SOCKET_ERROR) {
             return SOCKET_ERROR;
         }
+        fDiag.EndStage(0);
 
 #ifdef JACK_MONITOR
         fNetTimeMon->Add((((float)(GetMicroSeconds() - begin_time)) / (float) fPeriodUsecs) * 100.f);
@@ -524,6 +589,7 @@ namespace Jack
         if (DataSend() == SOCKET_ERROR) {
             return SOCKET_ERROR;
         }
+        fDiag.EndStage(1);
 
 #ifdef JACK_MONITOR
         fNetTimeMon->Add((((float)(GetMicroSeconds() - begin_time)) / (float) fPeriodUsecs) * 100.f);
@@ -531,6 +597,7 @@ namespace Jack
 
         // receive sync
         int res = SyncRecv();
+        fDiag.EndStage(2);
         switch (res) {
         
             case NET_SYNCHING:
@@ -538,6 +605,7 @@ namespace Jack
                 return res;
                 
             case SYNC_PACKET_ERROR:
+                 fDiag.fSyncErrors++;
                  // Since sync packet is incorrect, don't decode it and continue with data
                  break;
                 
@@ -554,6 +622,8 @@ namespace Jack
       
         // receive data
         res = DataRecv();
+        fDiag.EndStage(3);
+        EndDiagnosticsCycle(diag_start);
         switch (res) {
         
             case 0:
@@ -561,6 +631,7 @@ namespace Jack
                 return res;
                 
             case DATA_PACKET_ERROR:
+                fDiag.fDataErrors++;
                 // Well not a real XRun...
                 JackServerGlobals::fInstance->GetEngine()->NotifyClientXRun(ALL_CLIENTS);
                 break;
@@ -829,7 +900,10 @@ namespace Jack
             session_params_t net_params;
             rx_bytes = fSocket.CatchHost(&net_params, sizeof(session_params_t), 0);
             SessionParamsNToH(&net_params, &host_params);
-            
+
+            // At least every MANAGER_INIT_TIMEOUT, and before a slave is given a new master
+            ReapMasters();
+
             if ((rx_bytes == SOCKET_ERROR) && (fSocket.GetError() != NET_NO_DATA)) {
                 jack_error("Error in receive : %s", StrError(NET_ERROR_CODE));
                 if (++attempt == 10) {
@@ -842,6 +916,11 @@ namespace Jack
                 switch (GetPacketType(&host_params))
                 {
                     case SLAVE_AVAILABLE:
+                        // Replacing it would loop: the slave stays connected to the old master
+                        if (HasMaster(host_params.fName)) {
+                            jack_log("NetMaster '%s' is already running, announce ignored", host_params.fName);
+                            break;
+                        }
                         if ((net_master = InitMaster(host_params))) {
                             SessionParamsDisplay(&net_master->fParams);
                         } else {
@@ -898,6 +977,9 @@ namespace Jack
             jack_info("Takes physical %d MIDI output(s) for slave", params.fReturnMidiChannels);
         }
 
+        // The master copies this socket. fSocket itself is pinned by JoinMCastGroup().
+        fSocket.SetMulticastIF(fMulticastIF);
+
         //create a new master and add it to the list
         JackNetMaster* master = new JackNetMaster(fSocket, params, fMulticastIP);
         if (master->Init(fAutoConnect)) {
@@ -931,15 +1013,45 @@ namespace Jack
 
         master_list_it_t master_it = FindMaster(params->fID);
         if (master_it != fMasterList.end()) {
-            if (fAutoSave) {
-                fMasterConnectionList[params->fName].clear();
-                (*master_it)->SaveConnections(fMasterConnectionList[params->fName]);
-            }
-            fMasterList.erase(master_it);
-            delete (*master_it);
+            RemoveMaster(master_it);
             return 1;
         }
         return 0;
+    }
+
+    void JackNetMasterManager::RemoveMaster(master_list_it_t master_it)
+    {
+        JackNetMaster* master = *master_it;
+        if (fAutoSave) {
+            fMasterConnectionList[master->fParams.fName].clear();
+            master->SaveConnections(fMasterConnectionList[master->fParams.fName]);
+        }
+        fMasterList.erase(master_it);
+        delete master;
+    }
+
+    bool JackNetMasterManager::HasMaster(const char* name)
+    {
+        for (master_list_it_t it = fMasterList.begin(); it != fMasterList.end(); it++) {
+            if (strcmp((*it)->fParams.fName, name) == 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Remove the masters that stopped by themselves (see JackNetMasterInterface::Exit).
+    // Their KILL_MASTER request may never arrive, for instance when the link is down.
+    void JackNetMasterManager::ReapMasters()
+    {
+        master_list_it_t it = fMasterList.begin();
+        while (it != fMasterList.end()) {
+            master_list_it_t current = it++;
+            if (!(*current)->IsRunning()) {
+                jack_info("Removing stopped NetMaster '%s'", (*current)->fParams.fName);
+                RemoveMaster(current);
+            }
+        }
     }
 }//namespace
 

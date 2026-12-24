@@ -61,6 +61,24 @@ namespace Jack
             //sync and transport
             int fLastTransportState;
 
+            // Optional report, see JACK_NETJACK_DIAGNOSTICS. Only used by the RT thread.
+            struct Diagnostics {
+                bool fEnabled;
+                jack_time_t fLastReport;
+                jack_time_t fStageStart;
+                uint32_t fCycles;
+                uint32_t fSyncErrors;
+                uint32_t fDataErrors;
+                uint32_t fSlowCycles;
+                uint32_t fMaxCycle;
+                uint32_t fMaxStage[4]; // sync send, data send, sync recv, data recv
+
+                void Reset(jack_time_t now);
+                void EndStage(int stage);
+            } fDiag;
+
+            void EndDiagnosticsCycle(jack_time_t start);
+
             //monitoring
 #ifdef JACK_MONITOR
             jack_time_t fPeriodUsecs;
@@ -129,6 +147,9 @@ namespace Jack
             JackNetMaster* InitMaster(session_params_t& params);
             master_list_it_t FindMaster(uint32_t client_id);
             int KillMaster(session_params_t* params);
+            void RemoveMaster(master_list_it_t master_it);
+            void ReapMasters();
+            bool HasMaster(const char* name);
             int SyncCallback(jack_transport_state_t state, jack_position_t* pos);
             int CountIO(const char* type, int flags);
             void ShutDown();

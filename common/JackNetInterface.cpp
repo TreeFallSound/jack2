@@ -19,6 +19,7 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 #include "JackNetInterface.h"
 #include "JackException.h"
 #include "JackError.h"
+#include "JackTime.h"
 
 #include <assert.h>
 
@@ -202,6 +203,9 @@ namespace Jack
     int JackNetInterface::MidiRecv(packet_header_t* rx_head, NetMidiBuffer* buffer, uint& recvd_midi_pckt)
     {
         int rx_bytes = Recv(rx_head->fPacketSize, 0);
+        if (rx_bytes == SOCKET_ERROR) {
+            return SOCKET_ERROR;
+        }
         fRxHeader.fCycle = rx_head->fCycle;
         fRxHeader.fIsLastPckt = rx_head->fIsLastPckt;
         buffer->RenderFromNetwork(rx_head->fSubCycle, rx_bytes - HEADER_SIZE);
@@ -217,6 +221,9 @@ namespace Jack
     int JackNetInterface::AudioRecv(packet_header_t* rx_head, NetAudioBuffer* buffer)
     {
         int rx_bytes = Recv(rx_head->fPacketSize, 0);
+        if (rx_bytes == SOCKET_ERROR) {
+            return SOCKET_ERROR;
+        }
         fRxHeader.fCycle = rx_head->fCycle;
         fRxHeader.fSubCycle = rx_head->fSubCycle;
         fRxHeader.fIsLastPckt = rx_head->fIsLastPckt;
@@ -314,6 +321,7 @@ namespace Jack
 
             if (fSocket.Send(&net_params, sizeof(session_params_t), 0) == SOCKET_ERROR) {
                 jack_error("Error in send : %s", StrError(NET_ERROR_CODE));
+                return false;
             }
 
             memset(&net_params, 0, sizeof(session_params_t));
@@ -419,8 +427,6 @@ namespace Jack
         jack_error("Recv connection lost error = %s, '%s' exiting", StrError(NET_ERROR_CODE), fParams.fName);
         // ask to the manager to properly remove the master
         Exit();
-        // UGLY temporary way to be sure the thread does not call code possibly causing a deadlock in JackEngine.
-        ThreadExit();
     }
 
      void JackNetMasterInterface::FatalSendError()
@@ -429,8 +435,6 @@ namespace Jack
         jack_error("Send connection lost error = %s, '%s' exiting", StrError(NET_ERROR_CODE), fParams.fName);
         // ask to the manager to properly remove the master
         Exit();
-        // UGLY temporary way to be sure the thread does not call code possibly causing a deadlock in JackEngine.
-        ThreadExit();
     }
 
     int JackNetMasterInterface::Recv(size_t size, int flags)
@@ -550,6 +554,10 @@ namespace Jack
                     case 's':   // sync
                         jack_info("NetMaster : missing last data packet from '%s'", fParams.fName);
                         return FinishRecv(fNetAudioPlaybackBuffer);
+                }
+
+                if (rx_bytes == SOCKET_ERROR) {
+                    return SOCKET_ERROR;
                 }
             }
         }
@@ -696,6 +704,12 @@ namespace Jack
 
         // socket
         if (fSocket.NewSocket() == SOCKET_ERROR) {
+            if (fSocket.HasMulticastIF()) {
+                // The interface may come back
+                jack_error("Can't use the network interface : %s", StrError(NET_ERROR_CODE));
+                JackSleep(SLAVE_INIT_TIMEOUT);
+                return NET_CONNECT_ERROR;
+            }
             jack_error("Fatal error : network unreachable - %s", StrError(NET_ERROR_CODE));
             return NET_SOCKET_ERROR;
         }
@@ -730,6 +744,11 @@ namespace Jack
             SessionParamsHToN(&fParams, &net_params);
             if (fSocket.SendTo(&net_params, sizeof(session_params_t), 0, fMulticastIP) == SOCKET_ERROR) {
                 jack_error("Error in data send : %s", StrError(NET_ERROR_CODE));
+                if (fSocket.HasMulticastIF()) {
+                    // The interface may have a new address: start again with a new socket
+                    JackSleep(SLAVE_INIT_TIMEOUT);
+                    return NET_SEND_ERROR;
+                }
             }
 
             // filter incoming packets : don't exit while no error is detected

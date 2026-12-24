@@ -27,6 +27,13 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
 namespace Jack
 {
 
+/*!
+\brief Register a function to run on the calling thread just before it ends, even when cancelled.
+
+A hook, because this file is also built into libraries that don't contain JackWorkgroup.
+*/
+SERVER_EXPORT void JackSetThreadExitHook(void (*hook)(void));
+
 /* use 512KB stack per thread - the default is way too high to be feasible
  * with mlockall() on many systems */
 #define THREAD_STACK 524288
