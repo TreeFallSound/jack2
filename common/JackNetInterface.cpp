@@ -320,6 +320,7 @@ namespace Jack
 
             if (fSocket.Send(&net_params, sizeof(session_params_t), 0) == SOCKET_ERROR) {
                 jack_error("Error in send : %s", StrError(NET_ERROR_CODE));
+                return false;
             }
 
             memset(&net_params, 0, sizeof(session_params_t));
