@@ -29,6 +29,12 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
 #include "driver_interface.h"
 #include "JackLibGlobals.h"
 
+#ifdef __APPLE__
+#include "JackWorkgroup.h"
+#include "JackPosixThread.h"
+#include <stdlib.h>
+#endif
+
 #include <math.h>
 #include <string>
 #include <algorithm>
@@ -557,6 +563,20 @@ void JackClient::SetupRealTime()
     if (fThread.AcquireSelfRealTime(GetEngineControl()->fClientPriority) < 0) {
         jack_error("JackClient::AcquireSelfRealTime error");
     }
+
+#ifdef __APPLE__
+    // Must run on this thread, after AcquireSelfRealTime(). On failure the thread
+    // keeps plain realtime scheduling. JACK_NO_WORKGROUP is for clients that belong
+    // to another device's workgroup.
+    if (getenv("JACK_NO_WORKGROUP") == NULL) {
+        if (JackWorkgroupJoinSelfForDevice(GetEngineControl()->fCoreAudioDeviceID) == 0) {
+            // macOS aborts the process if a member thread ends without leaving
+            JackSetThreadExitHook(JackWorkgroupLeaveSelf);
+        }
+    } else {
+        jack_info("JackClient::SetupRealTime : JACK_NO_WORKGROUP set, staying out of the backend workgroup");
+    }
+#endif
 }
 
 int JackClient::StartThread()

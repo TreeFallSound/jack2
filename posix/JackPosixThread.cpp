@@ -35,6 +35,22 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
 namespace Jack
 {
 
+static __thread void (*gThreadExitHook)(void) = NULL;
+
+SERVER_EXPORT void JackSetThreadExitHook(void (*hook)(void))
+{
+    gThreadExitHook = hook;
+}
+
+// A cancellation handler, because Kill() cancels the thread: no return path runs then.
+static void JackThreadExitCleanup(void* /*arg*/)
+{
+    if (gThreadExitHook != NULL) {
+        gThreadExitHook();
+        gThreadExitHook = NULL;
+    }
+}
+
 void* JackPosixThread::ThreadHandler(void* arg)
 {
     JackPosixThread* obj = (JackPosixThread*)arg;
@@ -49,18 +65,31 @@ void* JackPosixThread::ThreadHandler(void* arg)
     jack_log("JackPosixThread::ThreadHandler : start");
     obj->fStatus = kIniting;
 
+    // Init is covered too: it is where JackClient sets the hook. No return is
+    // allowed between push and pop.
+    bool init_ok = false;
+
+    pthread_cleanup_push(JackThreadExitCleanup, NULL);
+
     // Call Init method
-    if (!runnable->Init()) {
+    init_ok = runnable->Init();
+
+    if (init_ok) {
+        obj->fStatus = kRunning;
+
+        // If Init succeed, start the thread loop
+        bool res = true;
+        while (obj->fStatus == kRunning && res) {
+            res = runnable->Execute();
+        }
+    } else {
         jack_error("Thread init fails: thread quits");
-        return 0;
     }
 
-    obj->fStatus = kRunning;
+    pthread_cleanup_pop(1);
 
-    // If Init succeed, start the thread loop
-    bool res = true;
-    while (obj->fStatus == kRunning && res) {
-        res = runnable->Execute();
+    if (!init_ok) {
+        return 0;
     }
 
     jack_log("JackPosixThread::ThreadHandler : exit");
