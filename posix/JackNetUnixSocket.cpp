@@ -294,29 +294,24 @@ namespace Jack
             return SOCKET_ERROR;
         }
 
-#if defined(__linux__)
-        // Linux: use ip_mreqn with an explicit ifindex. ip_mreq uses
-        // imr_interface.s_addr (an IPv4 address) which doesn't disambiguate
-        // when the host has the same address on multiple interfaces
-        // (common on laptops with link-local on both the cable and wifi).
-        struct ip_mreqn multicast_req;
-        memset(&multicast_req, 0, sizeof(multicast_req));
-        multicast_req.imr_multiaddr.s_addr = inet_addr(ip);
-        multicast_req.imr_address.s_addr = htonl(INADDR_ANY);
-        multicast_req.imr_ifindex = idx;
-        return SetOption(IPPROTO_IP, IP_ADD_MEMBERSHIP, &multicast_req, sizeof(multicast_req));
-#else
-        // macOS / BSD: use IP_BOUND_IF to bind the socket to the interface
-        // *before* the IP_ADD_MEMBERSHIP call. Then a regular ip_mreq with
-        // INADDR_ANY is fine because the bound interface takes effect.
+#ifdef __APPLE__
+        // Only receive from this interface
         if (SetOption(IPPROTO_IP, IP_BOUND_IF, &idx, sizeof(idx)) == SOCKET_ERROR) {
             return SOCKET_ERROR;
         }
-        struct ip_mreq multicast_req;
-        inet_aton(ip, &multicast_req.imr_multiaddr);
-        multicast_req.imr_interface.s_addr = htonl(INADDR_ANY);
-        return SetOption(IPPROTO_IP, IP_ADD_MEMBERSHIP, &multicast_req, sizeof(multicast_req));
 #endif
+
+        // IP_ADD_MEMBERSHIP follows the route table on macOS, even with IP_BOUND_IF
+        struct group_req req;
+        memset(&req, 0, sizeof(req));
+        req.gr_interface = idx;
+        struct sockaddr_in* group = reinterpret_cast<struct sockaddr_in*>(&req.gr_group);
+        group->sin_family = AF_INET;
+#ifdef __APPLE__
+        group->sin_len = sizeof(*group);
+#endif
+        inet_aton(ip, &group->sin_addr);
+        return SetOption(IPPROTO_IP, MCAST_JOIN_GROUP, &req, sizeof(req));
     }
 
     void JackNetUnixSocket::SetMulticastIF(const char* ifname)
