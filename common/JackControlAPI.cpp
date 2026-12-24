@@ -700,6 +700,9 @@ jackctl_wait_signals(jackctl_sigmask_t * sigmask)
                 break;
             case SIGTTOU:
                 break;
+            case SIGPIPE:
+                // A peer went away: the write returns EPIPE and its caller handles it
+                break;
             default:
                 waiting = false;
                 break;
